@@ -1,0 +1,300 @@
+#!/bin/zsh
+set -euo pipefail
+
+root_dir="${0:A:h}"
+script_dir="$root_dir/scripts"
+projects_dir="$root_dir/projects"
+selected_project=""
+source "$script_dir/dataset-utils.sh"
+
+mkdir -p "$projects_dir"
+
+if [[ -x "$script_dir/trainer-updates.sh" ]]; then
+  "$script_dir/trainer-updates.sh" --startup || print "Trainer update check encountered an error. The main CLI will continue."
+fi
+
+choose_project() {
+  local -a projects
+  local choice index
+  projects=("$projects_dir"/*(/N))
+
+  if (( ${#projects[@]} == 0 )); then
+    print "No projects found. Create a project first."
+    return 1
+  fi
+
+  print ""
+  print "Select a project:"
+  for (( index = 1; index <= ${#projects[@]}; index++ )); do
+    print "  $index) ${projects[$index]:t}"
+  done
+  print "  0) Back"
+  read -r "choice?Selection: "
+
+  if [[ "$choice" == "0" ]]; then
+    return 1
+  fi
+  if [[ ! "$choice" =~ '^[0-9]+$' ]] || (( choice < 1 || choice > ${#projects[@]} )); then
+    print "Invalid selection."
+    return 1
+  fi
+
+  selected_project="${projects[$choice]:t}"
+  return 0
+}
+
+create_project() {
+  local name
+  print ""
+  read -r "name?Project name: "
+  "$script_dir/new-project.sh" "$name"
+}
+
+extract_video() {
+  local video_path fps
+  choose_project || return 0
+  read -r "video_path?Full video path: "
+  read -r "fps?Frames per second [default: 2]: "
+  fps="${fps:-2}"
+  "$script_dir/extract-video.sh" "$selected_project" "$video_path" "$fps"
+}
+
+reconstruct_project() {
+  local source_choice data_type
+  choose_project || return 0
+  print ""
+  print "Input source:"
+  print "  1) Independently captured multi-view photos"
+  print "  2) Frames extracted from a continuous video"
+  read -r "source_choice?Selection [default: 1]: "
+  source_choice="${source_choice:-1}"
+
+  case "$source_choice" in
+    1) data_type="individual" ;;
+    2) data_type="video" ;;
+    *) print "Invalid selection."; return 0 ;;
+  esac
+
+  print "Running COLMAP pose estimation for: $selected_project"
+  "$script_dir/reconstruct-project.sh" "$selected_project" "$data_type"
+}
+
+link_lichtfeld360_dataset() {
+  local project_dir default_output selected_output replace_choice replace_flag
+  choose_project || return 0
+  project_dir="$projects_dir/$selected_project"
+  default_output="$project_dir/preprocess/lichtfeld360"
+
+  print ""
+  print "In the LichtFeld 360 Camera Plugin, select Pinhole or Both and run Process Only."
+  print "Suggested plugin Output Path: $default_output"
+  read -r "selected_output?LichtFeld output path [default: $default_output]: "
+  selected_output="${selected_output:-$default_output}"
+  replace_flag=""
+
+  if [[ -f "$project_dir/.dataset-path" ]]; then
+    print "This project already has a linked dataset: $(resolve_project_dataset "$project_dir" 2>/dev/null || print unknown)"
+    read -r "replace_choice?Replace the dataset link? Existing files will be kept. [y/N]: "
+    if [[ "$replace_choice" != "y" && "$replace_choice" != "Y" ]]; then
+      print "Dataset link unchanged."
+      return 0
+    fi
+    replace_flag="--replace"
+  fi
+
+  if [[ -n "$replace_flag" ]]; then
+    "$script_dir/link-lichtfeld360.sh" "$selected_project" "$selected_output" "$replace_flag"
+  else
+    "$script_dir/link-lichtfeld360.sh" "$selected_project" "$selected_output"
+  fi
+}
+
+train_project() {
+  local -a trainer_names trainer_ids
+  local index choice steps rebuild_choice source_choice data_type project_dir dataset_dir selected_trainer
+  choose_project || return 0
+
+  project_dir="$projects_dir/$selected_project"
+  if ! dataset_dir="$(resolve_project_dataset "$project_dir")"; then
+    print "The project's dataset link is empty or invalid. Link the LichtFeld output again."
+    return 1
+  fi
+
+  if ! dataset_has_colmap_model "$dataset_dir"; then
+    print ""
+    if [[ -f "$project_dir/.dataset-path" ]]; then
+      print "The linked training dataset is missing or incomplete: $dataset_dir"
+      print "Use menu option 7 to link the LichtFeld 360 output again."
+      return 1
+    fi
+
+    print "Project '$selected_project' does not have COLMAP camera poses."
+    read -r "rebuild_choice?Run COLMAP now? [Y/n]: "
+    rebuild_choice="${rebuild_choice:-y}"
+    if [[ "$rebuild_choice" != "y" && "$rebuild_choice" != "Y" ]]; then
+      print "Training canceled."
+      return 0
+    fi
+
+    print "Input source:"
+    print "  1) Independently captured multi-view photos"
+    print "  2) Frames extracted from a continuous video"
+    read -r "source_choice?Selection [default: 1]: "
+    source_choice="${source_choice:-1}"
+    case "$source_choice" in
+      1) data_type="individual" ;;
+      2) data_type="video" ;;
+      *) print "Invalid selection."; return 0 ;;
+    esac
+
+    "$script_dir/reconstruct-project.sh" "$selected_project" "$data_type" || return 1
+    dataset_dir="$project_dir"
+    if ! dataset_has_colmap_model "$dataset_dir"; then
+      print "COLMAP did not generate usable poses. The trainer will not start."
+      return 1
+    fi
+  fi
+
+  print "Training dataset: $dataset_dir"
+
+  trainer_names=()
+  trainer_ids=()
+
+  if [[ -x "$root_dir/Brush/brush" ]]; then
+    trainer_names+=("Brush (Apple GPU/WebGPU)")
+    trainer_ids+=("brush")
+  fi
+  if [[ -x "$root_dir/msplat/.venv/bin/msplat-train" ]]; then
+    trainer_names+=("msplat (native Metal)")
+    trainer_ids+=("msplat")
+  fi
+  if [[ -x "$root_dir/OpenSplat/build/opensplat" ]]; then
+    trainer_names+=("OpenSplat (C++ / Metal MPS)")
+    trainer_ids+=("opensplat")
+  fi
+  if [[ -x "$root_dir/splat-apple/.venv/bin/python" && -f "$root_dir/splat-apple/mlx_gs/renderer/_rasterizer_metal.cpython-313-darwin.so" ]]; then
+    trainer_names+=("splat-apple (MLX / Metal, experimental)")
+    trainer_ids+=("splat_apple")
+  fi
+
+  print ""
+  print "Select a Gaussian Splatting trainer:"
+  if (( ${#trainer_names[@]} == 0 )); then
+    print "  No compatible trainers were detected."
+    return 0
+  fi
+
+  for (( index = 1; index <= ${#trainer_names[@]}; index++ )); do
+    print "  $index) ${trainer_names[$index]}"
+  done
+  print "  0) Back"
+  read -r "choice?Selection: "
+
+  if [[ "$choice" == "0" ]]; then
+    return 0
+  fi
+  if [[ ! "$choice" =~ '^[0-9]+$' ]] || (( choice < 1 || choice > ${#trainer_ids[@]} )); then
+    print "Invalid selection."
+    return 0
+  fi
+
+  selected_trainer="${trainer_ids[$choice]}"
+  read -r "steps?Training steps [default: 30000]: "
+  steps="${steps:-30000}"
+  if [[ ! "$steps" =~ '^[1-9][0-9]*$' ]]; then
+    print "Training steps must be a positive integer."
+    return 0
+  fi
+  if [[ "$selected_trainer" == "splat_apple" && "$steps" == "30000" ]]; then
+    print "Note: splat-apple's upstream default is 2,000 steps; 30,000 may take much longer without proportional quality gains."
+  fi
+
+  case "$selected_trainer" in
+    brush)
+      "$script_dir/train-brush.sh" "$selected_project" "$steps"
+      ;;
+    msplat)
+      mkdir -p "$project_dir/output/msplat"
+      "$root_dir/msplat/.venv/bin/msplat-train" \
+        --input "$dataset_dir" \
+        --output "$project_dir/output/msplat/msplat.ply" \
+        --num-iters "$steps"
+      ;;
+    opensplat)
+      mkdir -p "$project_dir/output/OpenSplat"
+      "$root_dir/OpenSplat/build/opensplat" "$dataset_dir" \
+        --output "$project_dir/output/OpenSplat/opensplat.ply" \
+        --num-iters "$steps"
+      ;;
+    splat_apple)
+      mkdir -p "$project_dir/output/splat-apple"
+      (
+        cd "$project_dir/output/splat-apple"
+        "$root_dir/splat-apple/.venv/bin/python" "$root_dir/splat-apple/train_mlx.py" \
+          --data_dir "$dataset_dir" \
+          --img_folder images \
+          --num_iterations "$steps" \
+          --rasterizer cpp
+      )
+      ;;
+  esac
+}
+
+show_projects() {
+  local -a projects project_images
+  local index project project_status dataset_dir image_count
+  projects=("$projects_dir"/*(/N))
+  print ""
+  if (( ${#projects[@]} == 0 )); then
+    print "No projects found."
+    return 0
+  fi
+
+  print "Project status:"
+  for (( index = 1; index <= ${#projects[@]}; index++ )); do
+    project="${projects[$index]}"
+    project_images=("$project/images"/*(.N))
+    project_status="Waiting for images"
+    if [[ -f "$project/.dataset-path" ]]; then
+      if dataset_dir="$(resolve_project_dataset "$project" 2>/dev/null)" && dataset_has_colmap_model "$dataset_dir"; then
+        image_count="$(count_dataset_images "$dataset_dir")"
+        project_status="LichtFeld 360 Pinhole dataset linked ($image_count images)"
+      else
+        project_status="Linked dataset is missing or incomplete"
+      fi
+    elif [[ -d "$project/sparse" ]]; then
+      project_status="COLMAP poses ready"
+    elif [[ -f "$project/database.db" ]]; then
+      project_status="COLMAP in progress or incomplete"
+    elif (( ${#project_images[@]} > 0 )); then
+      project_status="Images ready"
+    fi
+    print "  - ${project:t}: $project_status"
+  done
+}
+
+while true; do
+  print ""
+  print "3D Gaussian Splatting CLI"
+  print "  1) Create project"
+  print "  2) Extract images from video"
+  print "  3) Estimate camera poses with COLMAP"
+  print "  4) Select trainer and train Gaussian PLY"
+  print "  5) Show project status"
+  print "  6) Check and update trainers"
+  print "  7) Link LichtFeld 360 Camera Plugin output"
+  print "  0) Exit"
+  read -r "menu_choice?Selection: "
+
+  case "$menu_choice" in
+    1) create_project ;;
+    2) extract_video ;;
+    3) reconstruct_project ;;
+    4) train_project ;;
+    5) show_projects ;;
+    6) "$script_dir/trainer-updates.sh" --manual || print "Trainer update check encountered an error." ;;
+    7) link_lichtfeld360_dataset ;;
+    0) exit 0 ;;
+    *) print "Invalid selection." ;;
+  esac
+done
