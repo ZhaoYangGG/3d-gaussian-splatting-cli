@@ -1,6 +1,6 @@
 # Third-party projects
 
-This repository orchestrates separately installed software. It does not redistribute the projects below.
+This repository orchestrates separately installed software. It does not redistribute the projects below. The guided setup can download or install selected components from their official distribution sources after the user confirms each installation; those local copies remain governed by their upstream licenses.
 
 - [COLMAP](https://github.com/colmap/colmap) — camera pose estimation and sparse reconstruction
 - [Brush](https://github.com/ArthurBrussee/brush) — cross-platform Gaussian Splatting trainer and viewer

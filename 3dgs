@@ -9,7 +9,15 @@ source "$script_dir/dataset-utils.sh"
 
 mkdir -p "$projects_dir"
 
-if [[ -x "$script_dir/trainer-updates.sh" ]]; then
+setup_was_complete=0
+if [[ -f "$root_dir/.setup-version" && "$(<"$root_dir/.setup-version")" == "1" ]]; then
+  setup_was_complete=1
+fi
+if [[ "${GSCLI_SKIP_SETUP:-0}" != "1" && -x "$script_dir/setup.sh" ]]; then
+  "$script_dir/setup.sh" --first-run || print "Setup did not complete. You can retry from menu option 8."
+fi
+
+if (( setup_was_complete == 1 )) && [[ -x "$script_dir/trainer-updates.sh" ]]; then
   "$script_dir/trainer-updates.sh" --startup || print "Trainer update check encountered an error. The main CLI will continue."
 fi
 
@@ -111,6 +119,7 @@ link_lichtfeld360_dataset() {
 
 train_project() {
   local -a trainer_names trainer_ids
+  local -a splat_apple_rasterizers
   local index choice steps rebuild_choice source_choice data_type project_dir dataset_dir selected_trainer
   choose_project || return 0
 
@@ -172,7 +181,8 @@ train_project() {
     trainer_names+=("OpenSplat (C++ / Metal MPS)")
     trainer_ids+=("opensplat")
   fi
-  if [[ -x "$root_dir/splat-apple/.venv/bin/python" && -f "$root_dir/splat-apple/mlx_gs/renderer/_rasterizer_metal.cpython-313-darwin.so" ]]; then
+  splat_apple_rasterizers=("$root_dir/splat-apple/mlx_gs/renderer"/_rasterizer_metal*.so(N))
+  if [[ -x "$root_dir/splat-apple/.venv/bin/python" && ${#splat_apple_rasterizers[@]} -gt 0 ]]; then
     trainer_names+=("splat-apple (MLX / Metal, experimental)")
     trainer_ids+=("splat_apple")
   fi
@@ -283,6 +293,7 @@ while true; do
   print "  5) Show project status"
   print "  6) Check and update trainers"
   print "  7) Link LichtFeld 360 Camera Plugin output"
+  print "  8) Install or repair dependencies and trainers"
   print "  0) Exit"
   read -r "menu_choice?Selection: "
 
@@ -294,6 +305,7 @@ while true; do
     5) show_projects ;;
     6) "$script_dir/trainer-updates.sh" --manual || print "Trainer update check encountered an error." ;;
     7) link_lichtfeld360_dataset ;;
+    8) "$script_dir/setup.sh" --manual || print "Setup did not complete." ;;
     0) exit 0 ;;
     *) print "Invalid selection." ;;
   esac

@@ -9,7 +9,36 @@ A small, trainer-neutral macOS command-line workflow for:
 - choosing an installed trainer at run time; and
 - keeping each trainer's PLY output in a separate project directory.
 
-The repository contains orchestration scripts only. It does **not** vendor COLMAP, LichtFeld Studio, trainer source trees, Python environments, model weights, compiled binaries, datasets, or generated PLY files.
+The repository contains orchestration and guided installation scripts. It does **not** vendor COLMAP, LichtFeld Studio, trainer source trees, Python environments, model weights, compiled binaries, datasets, or generated PLY files. The first-run installer downloads selected third-party components from their official sources only after confirmation.
+
+## Quick start
+
+```bash
+git clone https://github.com/ZhaoYangGG/3d-gaussian-splatting-cli.git
+cd 3d-gaussian-splatting-cli
+./3dgs
+```
+
+The first launch opens an English setup wizard. It:
+
+1. verifies Apple Silicon macOS;
+2. explains the required dependencies and approximate storage impact;
+3. offers to install Homebrew, FFmpeg, and COLMAP;
+4. recommends Brush as the smallest and easiest first trainer;
+5. optionally installs msplat, OpenSplat, or splat-apple; and
+6. validates the installed executables before enabling training.
+
+Nothing is installed without confirmation, and setup never starts training. Run the installer again at any time with:
+
+```bash
+./scripts/setup.sh
+```
+
+To inspect the installation without changing anything:
+
+```bash
+./scripts/setup.sh --status
+```
 
 ## Supported trainer layout
 
@@ -26,28 +55,31 @@ The CLI never chooses a trainer automatically. Every training run displays the i
 
 `gsplat-mlx` can be kept beside these folders for research and update checks, but it is not presented as a COLMAP multi-view trainer because its included example trainer does not provide the same ready-to-use workflow.
 
-## Requirements
+## Requirements and installer behavior
 
 - Apple Silicon Mac
 - zsh
-- Homebrew
-- FFmpeg at `/opt/homebrew/bin/ffmpeg`
-- COLMAP available through `COLMAP/bin/colmap`
+- Homebrew (the wizard can install it from the official installer)
+- FFmpeg (the wizard installs the Homebrew formula)
+- COLMAP available through `COLMAP/bin/colmap` (the wizard installs the formula and creates this local link)
 - one or more trainers installed in the layout above
 
-One way to expose a Homebrew COLMAP installation to the scripts is:
+Allow approximately 1-3 GB for the core Homebrew packages and shared dependencies. Trainer storage varies: Brush is roughly 200 MB; msplat is usually a few hundred MB; OpenSplat and splat-apple can each require roughly 1-3 GB once build or Python dependencies are included. Exact sizes vary by macOS and upstream versions.
+
+The default trainer recommendation is Brush because its official Apple Silicon build is precompiled. OpenSplat, msplat source builds, and splat-apple require Apple's Metal compiler; the wizard detects this and explains how to install full Xcode when it cannot proceed automatically.
+
+To expose an existing Homebrew COLMAP installation manually:
 
 ```bash
 mkdir -p COLMAP/bin
 ln -s "$(command -v colmap)" COLMAP/bin/colmap
 ```
 
-Install and build each trainer by following its upstream instructions. Different trainers have different dependencies, convergence behavior, checkpoint support, and memory requirements.
+You can still install trainers manually by following their upstream instructions. Different trainers have different dependencies, convergence behavior, checkpoint support, and memory requirements.
 
 ## Start the CLI
 
 ```bash
-chmod +x 3dgs scripts/*.sh
 ./3dgs
 ```
 
@@ -61,6 +93,7 @@ The main menu provides:
 5) Show project status
 6) Check and update trainers
 7) Link LichtFeld 360 Camera Plugin output
+8) Install or repair dependencies and trainers
 0) Exit
 ```
 

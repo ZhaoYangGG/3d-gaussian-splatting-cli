@@ -3,7 +3,13 @@ set -euo pipefail
 
 script_dir="${0:A:h}"
 root_dir="${script_dir:h}"
-ffmpeg_bin="/opt/homebrew/bin/ffmpeg"
+ffmpeg_bin="${FFMPEG_BIN:-}"
+if [[ -z "$ffmpeg_bin" ]]; then
+  ffmpeg_bin="$(command -v ffmpeg 2>/dev/null || true)"
+fi
+if [[ -z "$ffmpeg_bin" && -x /opt/homebrew/bin/ffmpeg ]]; then
+  ffmpeg_bin="/opt/homebrew/bin/ffmpeg"
+fi
 
 if (( $# < 2 || $# > 3 )); then
   print -u2 "Usage: $0 PROJECT_NAME VIDEO_PATH [FRAMES_PER_SECOND=2]"
@@ -25,7 +31,7 @@ if [[ ! -f "$video_path" ]]; then
   exit 1
 fi
 if [[ ! -x "$ffmpeg_bin" ]]; then
-  print -u2 "FFmpeg not found: $ffmpeg_bin"
+  print -u2 "FFmpeg was not found. Run ./scripts/setup.sh to install it."
   exit 1
 fi
 

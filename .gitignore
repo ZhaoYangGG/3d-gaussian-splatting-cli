@@ -1,5 +1,6 @@
 .DS_Store
 .backups/
+.setup-version
 
 # Local projects and generated data
 projects/

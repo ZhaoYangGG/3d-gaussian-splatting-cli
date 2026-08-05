@@ -168,7 +168,10 @@ update_git_repo() {
       developer_dir="$(/usr/bin/xcode-select --print-path)"
       jobs="$(/usr/sbin/sysctl -n hw.logicalcpu)"
       torch_config="$(/usr/bin/find -L /opt/homebrew/opt/pytorch -name TorchConfig.cmake -print -quit)"
-      opencv_config="$(/usr/bin/find -L /opt/homebrew/opt/opencv@4 -name OpenCVConfig.cmake -print -quit)"
+      opencv_config="$(/usr/bin/find -L /opt/homebrew/opt/opencv -name OpenCVConfig.cmake -print -quit)"
+      if [[ -z "$opencv_config" && -d /opt/homebrew/opt/opencv@4 ]]; then
+        opencv_config="$(/usr/bin/find -L /opt/homebrew/opt/opencv@4 -name OpenCVConfig.cmake -print -quit)"
+      fi
       if [[ -z "$torch_config" || -z "$opencv_config" ]]; then
         print "OpenSplat update failed: Torch or OpenCV 4 CMake configuration was not found."
         return 1
@@ -193,10 +196,13 @@ update_git_repo() {
       developer_dir="$(/usr/bin/xcode-select --print-path)"
       jobs="$(/usr/sbin/sysctl -n hw.logicalcpu)"
       "$repo_dir/.venv/bin/pip" install --upgrade -r "$repo_dir/requirements.txt" || return 1
-      /usr/bin/env DEVELOPER_DIR="$developer_dir" "$repo_dir/.venv/bin/python" \
-        "$repo_dir/setup_mlx.py" build_ext --inplace || return 1
-      /usr/bin/env DEVELOPER_DIR="$developer_dir" MAX_JOBS="$jobs" "$repo_dir/.venv/bin/python" \
-        "$repo_dir/setup.py" build_ext --inplace || return 1
+      (
+        cd "$repo_dir" || exit 1
+        /usr/bin/env DEVELOPER_DIR="$developer_dir" "$repo_dir/.venv/bin/python" \
+          "$repo_dir/setup_mlx.py" build_ext --inplace || exit 1
+        /usr/bin/env DEVELOPER_DIR="$developer_dir" MAX_JOBS="$jobs" "$repo_dir/.venv/bin/python" \
+          "$repo_dir/setup.py" build_ext --inplace
+      ) || return 1
       "$repo_dir/.venv/bin/python" "$repo_dir/train_mlx.py" --help >/dev/null || return 1
       ;;
   esac
