@@ -5,11 +5,42 @@ A small, trainer-neutral macOS command-line workflow for:
 - organizing 3D Gaussian Splatting projects outside trainer repositories;
 - extracting frames from ordinary video;
 - estimating camera poses with COLMAP;
-- linking Pinhole datasets produced by the LichtFeld Studio 360 Camera Plugin;
+- processing stitched 2:1 360 video directly with the integrated LichtFeld pipeline;
 - choosing an installed trainer at run time; and
 - keeping each trainer's PLY output in a separate project directory.
 
-The repository contains orchestration scripts only. It does **not** vendor COLMAP, LichtFeld Studio, trainer source trees, Python environments, model weights, compiled binaries, datasets, or generated PLY files.
+The repository contains orchestration, a macOS adapter for the open-source LichtFeld 360 processing core, and guided installation scripts. It does **not** vendor COLMAP, trainer source trees, Python environments, model weights, compiled binaries, datasets, or generated PLY files. The first-run installer downloads selected third-party components from their official sources only after confirmation.
+
+## Quick start
+
+```bash
+git clone https://github.com/ZhaoYangGG/3d-gaussian-splatting-cli.git
+cd 3d-gaussian-splatting-cli
+./3dgs
+```
+
+The first launch opens an English setup wizard. It:
+
+1. verifies Apple Silicon macOS;
+2. explains the required dependencies and approximate storage impact;
+3. offers to install Homebrew, FFmpeg, and COLMAP;
+4. installs the integrated LichtFeld 360 processing runtime in an isolated environment;
+5. optionally installs the FullCircle masking runtime;
+6. recommends Brush as the smallest and easiest first trainer;
+7. optionally installs msplat, OpenSplat, or splat-apple; and
+8. validates the installed executables before enabling training.
+
+Nothing is installed without confirmation, and setup never starts training. Run the installer again at any time with:
+
+```bash
+./scripts/setup.sh
+```
+
+To inspect the installation without changing anything:
+
+```bash
+./scripts/setup.sh --status
+```
 
 ## Supported trainer layout
 
@@ -26,28 +57,32 @@ The CLI never chooses a trainer automatically. Every training run displays the i
 
 `gsplat-mlx` can be kept beside these folders for research and update checks, but it is not presented as a COLMAP multi-view trainer because its included example trainer does not provide the same ready-to-use workflow.
 
-## Requirements
+## Requirements and installer behavior
 
 - Apple Silicon Mac
 - zsh
-- Homebrew
-- FFmpeg at `/opt/homebrew/bin/ffmpeg`
-- COLMAP available through `COLMAP/bin/colmap`
+- Homebrew (the wizard can install it from the official installer)
+- FFmpeg (the wizard installs the Homebrew formula)
+- COLMAP available through `COLMAP/bin/colmap` (the wizard installs the formula and creates this local link)
+- Python 3.13 and the integrated LichtFeld runtime (installed into `LichtFeld360/plugin/.venv`)
 - one or more trainers installed in the layout above
 
-One way to expose a Homebrew COLMAP installation to the scripts is:
+Allow approximately 2-5 GB for the core Homebrew packages, shared dependencies, and base 360 runtime. Optional FullCircle packages add about 1 GB; its first masked run can download another 3-4 GB of model files. Trainer storage varies: Brush is roughly 200 MB; msplat is usually a few hundred MB; OpenSplat and splat-apple can each require roughly 1-3 GB once build or Python dependencies are included. Exact sizes vary by macOS and upstream versions.
+
+The default trainer recommendation is Brush because its official Apple Silicon build is precompiled. OpenSplat, msplat source builds, and splat-apple require Apple's Metal compiler; the wizard detects this and explains how to install full Xcode when it cannot proceed automatically.
+
+To expose an existing Homebrew COLMAP installation manually:
 
 ```bash
 mkdir -p COLMAP/bin
 ln -s "$(command -v colmap)" COLMAP/bin/colmap
 ```
 
-Install and build each trainer by following its upstream instructions. Different trainers have different dependencies, convergence behavior, checkpoint support, and memory requirements.
+You can still install trainers manually by following their upstream instructions. Different trainers have different dependencies, convergence behavior, checkpoint support, and memory requirements.
 
 ## Start the CLI
 
 ```bash
-chmod +x 3dgs scripts/*.sh
 ./3dgs
 ```
 
@@ -60,7 +95,8 @@ The main menu provides:
 4) Select trainer and train Gaussian PLY
 5) Show project status
 6) Check and update trainers
-7) Link LichtFeld 360 Camera Plugin output
+7) Process 360 video (integrated LichtFeld pipeline)
+8) Install or repair dependencies and trainers
 0) Exit
 ```
 
@@ -83,33 +119,32 @@ projects/<project>/
 
 After camera poses are ready, option 4 asks which installed trainer to run.
 
-## LichtFeld 360 Camera Plugin bridge
+## Integrated LichtFeld 360 workflow
 
-Use the [LichtFeld 360 Camera Plugin](https://github.com/alexmgee/lichtfeld-360-plugin) as a preprocessing stage for stitched 2:1 equirectangular video or supported 360-camera sources.
+For an Insta360 or similar camera, export a stitched 2:1 equirectangular MP4. Open `./3dgs`, select option 7, choose the project, and enter the video path. No LichtFeld Studio window or manual plugin export is required.
 
-1. Create a project with this CLI.
-2. In the plugin, select `Pinhole` or `Both` as the training output.
-3. Select `Process Only`.
-4. Use this output path:
-
-   ```text
-   projects/<project>/preprocess/lichtfeld360
-   ```
-
-5. After processing finishes, run `./3dgs` and select option 7.
-6. Select option 4 and choose any detected trainer.
-
-The bridge detects all of these layouts:
+The integrated workflow performs:
 
 ```text
-<output>/colmap/pinhole/   # Both output
-<output>/colmap/           # Pinhole-only output
-<selected>/                # dataset root selected directly
+2:1 MP4
+  -> best-sharpness frame selection
+  -> native EQUIRECTANGULAR COLMAP reconstruction
+  -> sequential matching + guided matching + loop closure
+  -> pose propagation into perspective views
+  -> validated Pinhole COLMAP training dataset
 ```
 
-The selected dataset must contain `images/` and a valid COLMAP sparse model. Native `EQUIRECTANGULAR` and fisheye camera models are rejected because the installed trainers expect a perspective/Pinhole dataset.
+The default quality profile uses a 2-second interval, 20 perspective views per source frame, and 1920-pixel crops. Medium (16 views) and Ultra (24 views) are also available. More views, larger crops, and denser frame selection can use substantially more CPU time, memory, and storage.
 
-Linking writes only a `.dataset-path` pointer inside the project. It does not copy or delete the potentially large image dataset, and it does not run COLMAP again.
+Each attempt is isolated under:
+
+```text
+projects/<project>/preprocess/lichtfeld360/runs/<timestamp-pid>/
+```
+
+Only a successful Pinhole result replaces the project's `.dataset-path`. A failed run keeps its log and intermediate data for diagnosis without changing the previously selected dataset. The processor never chooses or starts a trainer; after it succeeds, select option 4 and choose any installed trainer.
+
+FullCircle operator/tripod masking is optional and can be added through menu option 8. Its model files download on first use. SAM 3 masking is not enabled on the current macOS runtime because its upstream package requires Triton and gated model weights.
 
 ## Output structure
 
@@ -131,8 +166,8 @@ The CLI can check for trainer updates at startup or through option 6. Updates re
 
 ## Masks
 
-The LichtFeld plugin can include a `masks/` directory. Whether it is used depends on the selected trainer. For example, Brush explicitly supports a dataset-level `masks/` folder; other trainers may ignore it.
+The integrated LichtFeld pipeline can generate a `masks/` directory when FullCircle is selected. Whether those masks are used during training depends on the selected trainer. Brush supports a dataset-level `masks/` folder; other trainers may ignore it.
 
 ## Third-party software
 
-All linked projects are independent third-party software and retain their own licenses and distribution terms. See [THIRD_PARTY.md](THIRD_PARTY.md). No third-party source code, binaries, or model weights are included here.
+All linked projects are independent third-party software and retain their own licenses and distribution terms. See [THIRD_PARTY.md](THIRD_PARTY.md). The repository includes only the GPL-compatible standalone adapter; setup clones the official LichtFeld plugin source locally. No third-party binaries or model weights are committed.

@@ -1,7 +1,7 @@
 #!/bin/zsh
 
-# Shared helpers for resolving either a project's native COLMAP dataset or an
-# externally generated training dataset linked through .dataset-path.
+# Shared helpers for resolving either a project's native COLMAP dataset or a
+# generated training dataset selected through .dataset-path.
 
 resolve_project_dataset() {
   emulate -L zsh
