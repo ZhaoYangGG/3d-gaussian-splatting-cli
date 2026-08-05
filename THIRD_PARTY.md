@@ -10,7 +10,7 @@ This repository orchestrates separately installed software. It does not redistri
 - [gsplat-mlx](https://github.com/RobotFlow-Labs/gsplat-mlx) — MLX Gaussian Splatting research library
 - [Apple ml-sharp](https://github.com/apple/ml-sharp) — single-image Gaussian prediction
 - [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) — Gaussian Splatting training and editing application
-- [LichtFeld 360 Camera Plugin](https://github.com/alexmgee/lichtfeld-360-plugin) — 360-video preprocessing and COLMAP dataset generation
+- [LichtFeld 360 Camera Plugin](https://github.com/alexmgee/lichtfeld-360-plugin) — GPL-3.0-or-later 360-video preprocessing and COLMAP dataset generation. Setup clones an unmodified, pinned upstream checkout into the ignored `LichtFeld360/plugin/` directory. The standalone adapter in this repository carries the same GPL-3.0-or-later SPDX identifier.
 - [FFmpeg](https://github.com/FFmpeg/FFmpeg) — video frame extraction
 
 Consult each upstream repository for its current license, supported platforms, installation instructions, and model/data terms. A public URL or integration point does not imply that all upstream components use the same license.

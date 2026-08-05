@@ -30,4 +30,4 @@ mkdir -p \
   "$project_dir/output/splat-apple"
 print "Project created: $project_dir"
 print "Next: place multi-view images in $project_dir/images"
-print "For the LichtFeld 360 Camera Plugin, use this Output Path: $project_dir/preprocess/lichtfeld360"
+print "For a stitched 2:1 360 video, use main-menu option 7. Processing runs will be stored in $project_dir/preprocess/lichtfeld360"

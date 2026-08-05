@@ -21,6 +21,8 @@ Sharp/
 gsplat-mlx/
 msplat/
 splat-apple/
+LichtFeld360/plugin/
+LichtFeld360/cache/
 
 # Models and environments
 .venv/

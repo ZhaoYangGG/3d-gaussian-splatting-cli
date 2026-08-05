@@ -5,10 +5,13 @@ setopt pipefail
 script_dir="${0:A:h}"
 root_dir="${script_dir:h}"
 setup_marker="$root_dir/.setup-version"
-setup_version="1"
+setup_version="2"
 mode="${1:---manual}"
 dry_run="${GSCLI_SETUP_DRY_RUN:-0}"
 brew_bin=""
+lichtfeld_commit="6487196f8b5871fbf8a700198fa9564db1aadf88"
+vocab_tree_url="https://github.com/colmap/colmap/releases/download/3.11.1/vocab_tree_faiss_flickr100K_words256K.bin"
+vocab_tree_sha256="96ca8ec8ea60b1f73465aaf2c401fd3b3ca75cdba2d3c50d6a2f6f760f275ddc"
 
 if [[ "$mode" == "--dry-run" ]]; then
   mode="--manual"
@@ -23,6 +26,13 @@ confirm_default_yes() {
   local reply
   read -r "reply?$prompt [Y/n]: "
   [[ "$reply" != "n" && "$reply" != "N" ]]
+}
+
+confirm_default_no() {
+  local prompt="$1"
+  local reply
+  read -r "reply?$prompt [y/N]: "
+  [[ "$reply" == "y" || "$reply" == "Y" ]]
 }
 
 run_or_describe() {
@@ -178,6 +188,24 @@ has_any_trainer() {
   has_brush || has_msplat || has_opensplat || has_splat_apple
 }
 
+has_lichtfeld360() {
+  [[ -d "$root_dir/LichtFeld360/plugin/.git" ]] && \
+    [[ -x "$root_dir/LichtFeld360/plugin/.venv/bin/python" ]] && \
+    [[ -f "$root_dir/LichtFeld360/standalone_cli.py" ]] && \
+    "$root_dir/LichtFeld360/plugin/.venv/bin/python" \
+      -c 'import cv2, numpy, pycolmap' >/dev/null 2>&1
+}
+
+has_fullcircle_runtime() {
+  local pip_bin="$root_dir/LichtFeld360/plugin/.venv/bin/pip"
+  [[ -x "$pip_bin" ]] || return 1
+  "$pip_bin" show torch torchvision ultralytics segment-anything sam2 >/dev/null 2>&1
+}
+
+has_loop_closure_tree() {
+  [[ -f "$root_dir/LichtFeld360/plugin/lib/vocab_tree_faiss_flickr100K_words256K.bin" ]]
+}
+
 print_status() {
   local colmap_status="missing"
   local ffmpeg_status="missing"
@@ -195,6 +223,9 @@ print_status() {
   print "  Homebrew:    $brew_status"
   print "  FFmpeg:      $ffmpeg_status"
   print "  COLMAP:      $colmap_status"
+  print "  360 runtime: $(has_lichtfeld360 && print installed || print missing)"
+  print "  Loop closure: $(has_loop_closure_tree && print installed || print missing)"
+  print "  FullCircle:  $(has_fullcircle_runtime && print installed || print optional)"
   print "  Brush:       $(has_brush && print installed || print missing)"
   print "  msplat:      $(has_msplat && print installed || print missing)"
   print "  OpenSplat:   $(has_opensplat && print installed || print missing)"
@@ -202,7 +233,10 @@ print_status() {
 }
 
 core_dependencies_ready() {
-  locate_ffmpeg >/dev/null 2>&1 && [[ -x "$root_dir/COLMAP/bin/colmap" ]]
+  locate_ffmpeg >/dev/null 2>&1 && \
+    [[ -x "$root_dir/COLMAP/bin/colmap" ]] && \
+    has_lichtfeld360 && \
+    has_loop_closure_tree
 }
 
 ensure_core_dependencies() {
@@ -213,8 +247,8 @@ ensure_core_dependencies() {
   print "  - Homebrew: dependency manager"
   print "  - FFmpeg: video frame extraction"
   print "  - COLMAP: camera pose estimation for photos and perspective video"
-  print "  Approximate additional storage varies by machine; allow 1-3 GB for Homebrew packages and dependencies."
-  print "  A LichtFeld Pinhole dataset can bypass COLMAP reconstruction, but COLMAP is installed so every CLI workflow is available."
+  print "  - Integrated LichtFeld 360 runtime: stitched 2:1 video to Pinhole COLMAP data"
+  print "  Approximate additional storage varies by machine; allow 2-5 GB for core packages and the 360 runtime."
 
   ensure_homebrew || return 1
   ensure_formulae ffmpeg colmap || return 1
@@ -227,6 +261,8 @@ ensure_core_dependencies() {
     print -u2 "COLMAP was installed but its executable could not be located."
     return 1
   fi
+
+  ensure_lichtfeld360 || return 1
 }
 
 ensure_git() {
@@ -275,6 +311,122 @@ clone_or_reuse() {
     return 1
   fi
   run_or_describe "$git_bin" clone "$url" "$destination"
+}
+
+install_fullcircle_runtime() {
+  local pip_bin="$root_dir/LichtFeld360/plugin/.venv/bin/pip"
+
+  if has_fullcircle_runtime; then
+    print "FullCircle masking runtime is already installed."
+    return 0
+  fi
+  print ""
+  print "FullCircle masking adds about 1 GB of Python packages."
+  print "The first masked run can download another 3-4 GB of YOLO, SAM v1, and SAM v2 model files."
+  if ! confirm_default_no "Install the optional FullCircle masking runtime now?"; then
+    print "FullCircle installation skipped. Integrated 360 processing without masking remains available."
+    return 0
+  fi
+  if [[ "$dry_run" == "1" ]]; then
+    print "  Would install PyTorch, Ultralytics, Segment Anything, and SAM 2 in the isolated 360 environment."
+    return 0
+  fi
+
+  "$pip_bin" install \
+    'huggingface-hub==1.9.0' \
+    'torch==2.13.0' \
+    'torchvision==0.28.0' \
+    'ultralytics==8.4.115' \
+    'segment-anything==1.0' \
+    'sam2==1.1.0' || return 1
+
+  # Ultralytics installs the smaller opencv-python distribution even though
+  # the plugin already provides the required superset. Restore the pinned
+  # contrib build so pycolmap, reframing, and masking share one cv2 runtime.
+  "$pip_bin" uninstall -y opencv-python >/dev/null 2>&1 || true
+  "$pip_bin" install --force-reinstall --no-deps \
+    'opencv-contrib-python==4.13.0.92' || return 1
+  print "FullCircle masking runtime installed successfully."
+}
+
+ensure_loop_closure_tree() {
+  local destination="$root_dir/LichtFeld360/plugin/lib/vocab_tree_faiss_flickr100K_words256K.bin"
+  local temporary_file actual_sha256
+
+  if [[ -f "$destination" ]]; then
+    return 0
+  fi
+  print "Downloading the official COLMAP FAISS vocabulary tree for loop closure (about 69 MB)..."
+  if [[ "$dry_run" == "1" ]]; then
+    print "  Would download $vocab_tree_url and verify SHA-256 $vocab_tree_sha256."
+    return 0
+  fi
+
+  temporary_file="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/3dgs-vocab-tree.XXXXXX")" || return 1
+  if ! /usr/bin/curl -fL --retry 3 -o "$temporary_file" "$vocab_tree_url"; then
+    /bin/rm -f "$temporary_file"
+    return 1
+  fi
+  actual_sha256="$(/usr/bin/shasum -a 256 "$temporary_file" | /usr/bin/awk '{print $1}')"
+  if [[ "$actual_sha256" != "$vocab_tree_sha256" ]]; then
+    print -u2 "Vocabulary-tree checksum verification failed."
+    /bin/rm -f "$temporary_file"
+    return 1
+  fi
+  /bin/mkdir -p "${destination:h}"
+  /bin/mv "$temporary_file" "$destination"
+}
+
+ensure_lichtfeld360() {
+  local integration_dir="$root_dir/LichtFeld360"
+  local repo_dir="$integration_dir/plugin"
+  local python_bin pip_bin checkout_was_present
+
+  checkout_was_present=0
+  if [[ -d "$repo_dir/.git" ]]; then
+    checkout_was_present=1
+  fi
+
+  if has_lichtfeld360; then
+    print "Integrated LichtFeld 360 runtime is already installed."
+    ensure_loop_closure_tree || return 1
+    install_fullcircle_runtime
+    return $?
+  fi
+
+  print ""
+  print "Installing the integrated LichtFeld 360 runtime (about 0.5 GB without optional masking)..."
+  ensure_formulae python@3.13 || return 1
+  ensure_git || return 1
+  clone_or_reuse https://github.com/alexmgee/lichtfeld-360-plugin.git "$repo_dir" || return 1
+
+  if [[ "$dry_run" == "1" ]]; then
+    print "  Would pin the plugin checkout to $lichtfeld_commit, create its isolated Python environment, and install the macOS processing dependencies."
+    ensure_loop_closure_tree || return 1
+    install_fullcircle_runtime
+    return $?
+  fi
+
+  if (( checkout_was_present == 0 )); then
+    /usr/bin/git -C "$repo_dir" checkout --detach "$lichtfeld_commit" || return 1
+  elif [[ "$(/usr/bin/git -C "$repo_dir" rev-parse HEAD 2>/dev/null)" != "$lichtfeld_commit" ]]; then
+    print "Using the existing LichtFeld checkout without changing its current revision."
+  fi
+
+  python_bin="$($brew_bin --prefix python@3.13)/bin/python3.13"
+  pip_bin="$repo_dir/.venv/bin/pip"
+  "$python_bin" -m venv "$repo_dir/.venv" || return 1
+  "$pip_bin" install --upgrade pip || return 1
+  "$pip_bin" install \
+    'numpy==2.5.1' \
+    'opencv-contrib-python==4.13.0.92' \
+    'pycolmap==4.1.1' \
+    'static-ffmpeg==3.0' || return 1
+
+  "$repo_dir/.venv/bin/python" "$integration_dir/standalone_cli.py" --help >/dev/null || return 1
+  ensure_loop_closure_tree || return 1
+  print "Integrated LichtFeld 360 runtime installed successfully."
+  install_fullcircle_runtime
 }
 
 install_brush() {

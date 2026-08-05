@@ -1,0 +1,16 @@
+Integrated macOS runtime versions (informational; not a pip requirements file)
+
+numpy 2.5.1
+opencv-contrib-python 4.13.0.92
+pycolmap 4.1.1
+static-ffmpeg 3.0
+huggingface-hub 1.9.0
+torch 2.13.0
+torchvision 0.28.0
+ultralytics 8.4.115
+segment-anything 1.0
+sam2 1.1.0
+
+opencv-python is intentionally absent. Ultralytics can use the installed
+opencv-contrib-python runtime, but pip's package metadata does not recognize
+that substitution.
