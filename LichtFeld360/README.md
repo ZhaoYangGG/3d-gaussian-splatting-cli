@@ -12,3 +12,6 @@ The main project CLI calls this adapter through `scripts/process-360-video.sh`. 
 FullCircle dependencies are installed. The first masked run may download large YOLO, SAM v1, and SAM v2 model files. SAM 3 source support remains in the upstream plugin, but the SAM 3 runtime is disabled on this Mac because its current package requires Triton and gated model weights.
 
 Upstream: <https://github.com/alexmgee/lichtfeld-360-plugin>
+
+The standalone adapter is licensed under GPL-3.0-or-later. See [COPYING](COPYING)
+for the complete license text.
